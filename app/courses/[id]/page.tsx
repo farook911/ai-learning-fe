@@ -6,8 +6,14 @@ import Vapi from "@vapi-ai/web";
 import { useRouter, useParams } from "next/navigation";
 import {
     ArrowLeft, BookOpen, CheckCircle, HelpCircle,
-    Mic, MicOff, MessageSquare, Send, X, Award
+    Mic, MicOff, MessageSquare, Send, X, Award,
+    Sparkles, Volume2, StopCircle
 } from "lucide-react";
+import dynamic from "next/dynamic";
+
+const ThemeToggle = dynamic(() => import("../../components/ThemeToggle").then(mod => ({ default: mod.ThemeToggle })), {
+    ssr: false,
+});
 
 // Initialize Vapi Client outside component to avoid re-init
 const vapi = new Vapi("da6a36c0-9e5a-45ad-8483-ac76a4628294");
@@ -31,17 +37,16 @@ export default function CoursePlayerPage() {
     const [examScore, setExamScore] = useState<number | null>(null);
     const [completedModules, setCompletedModules] = useState<number[]>([]);
 
-    // -- Voice/Tutor State (Moved Up) --
+    // -- Voice/Tutor State --
     const [tutorContext, setTutorContext] = useState<any>(null);
     const [isConnected, setIsConnected] = useState(false);
     const [isTalking, setIsTalking] = useState(false);
-    const [showTutorPanel, setShowTutorPanel] = useState(true); // Default open
+    const [showTutorPanel, setShowTutorPanel] = useState(true);
     const [messages, setMessages] = useState<any[]>([]);
     const [inputText, setInputText] = useState("");
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
-    // Load progress from localStorage on mount
-    // Load progress from Backend on mount
+    // Load progress
     useEffect(() => {
         if (!id) return;
         const fetchProgress = async () => {
@@ -54,11 +59,9 @@ export default function CoursePlayerPage() {
 
                 if (res.data) {
                     setCompletedModules(res.data.completed_module_ids || []);
-                    // Only set active module if valid
                     if (typeof res.data.active_module_index === 'number') {
                         setActiveModuleIndex(res.data.active_module_index);
                     }
-                    // Load transcript
                     if (res.data.transcript && Array.isArray(res.data.transcript)) {
                         setMessages(res.data.transcript);
                     }
@@ -70,11 +73,10 @@ export default function CoursePlayerPage() {
         fetchProgress();
     }, [id]);
 
-    // Persist active module AND transcript change to Backend
+    // Persist progress
     useEffect(() => {
         if (!id || !course) return;
 
-        // Debounce to prevent too many requests
         const timeoutId = setTimeout(() => {
             const token = localStorage.getItem("token");
             if (!token) return;
@@ -85,60 +87,18 @@ export default function CoursePlayerPage() {
             }, {
                 headers: { Authorization: `Bearer ${token}` }
             }).catch(e => console.error("Save progress failed", e));
-        }, 2000); // 2s debounce
+        }, 2000);
 
         return () => clearTimeout(timeoutId);
     }, [activeModuleIndex, messages, id, course]);
 
-    // Keep course ref up to date for event handlers
+    // Course ref
     const courseRef = useRef(course);
     useEffect(() => {
         courseRef.current = course;
     }, [course]);
 
-    // ... (Vapi setup omitted, unchanged) ...
-
-    // Quiz Helper
-    const handleQuizSubmit = () => {
-        if (!course) return;
-        const activeModule = course.modules[activeModuleIndex];
-        const questions = activeModule.quizzes[0]?.questions || [];
-
-        if (questions.length === 0) return;
-
-        let score = 0;
-        questions.forEach((q: any, idx: number) => {
-            if (Number(quizAnswers[idx]) === Number(q.correct_option_index)) {
-                score++;
-            }
-        });
-        setQuizResult(score);
-
-        // Mark complete if score > 50%
-        if (score >= questions.length / 2) {
-            setCompletedModules(prev => {
-                const newProgress = prev.includes(activeModuleIndex) ? prev : [...prev, activeModuleIndex];
-
-                // Save to Backend immediately
-                const token = localStorage.getItem("token");
-                if (token) {
-                    axios.post(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8090"}/courses/${id}/progress`, {
-                        active_module_index: activeModuleIndex,
-                        completed_module_index: activeModuleIndex
-                    }, {
-                        headers: { Authorization: `Bearer ${token}` }
-                    }).catch(e => console.error("Save complete failed", e));
-                }
-
-                return newProgress;
-            });
-        }
-    };
-
-    // -- Voice/Tutor State --
-    // (Moved to top)
-
-    // 1. Fetch Data (Course + Tutor Context)
+    // Fetch Course & Tutor Context
     useEffect(() => {
         if (!id) return;
         const fetchData = async () => {
@@ -148,7 +108,6 @@ export default function CoursePlayerPage() {
                 return;
             }
             try {
-                // Parallel fetching
                 const [courseRes, tutorRes] = await Promise.all([
                     axios.get(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8090"}/courses/${id}`, {
                         headers: { Authorization: `Bearer ${token}` }
@@ -167,7 +126,7 @@ export default function CoursePlayerPage() {
         fetchData();
     }, [id, router]);
 
-    // 2. Vapi Setup
+    // Vapi Event Listeners
     useEffect(() => {
         const onCallStart = () => setIsConnected(true);
         const onCallEnd = () => setIsConnected(false);
@@ -176,17 +135,16 @@ export default function CoursePlayerPage() {
 
         const onMessage = (message: any) => {
             if (message.type === "transcript" && message.transcriptType === "final") {
-                setMessages(prev => [...prev, { role: message.role, content: message.transcript }]);
+                setMessages(prev => [...prev, { role: "assistant", content: message.transcript }]);
             }
             if (message.type === "function-call") {
                 if (message.functionCall?.name === "setActiveModule") {
                     const idx = message.functionCall.parameters.moduleIndex;
                     const currentCourse = courseRef.current;
                     if (typeof idx === "number" && currentCourse) {
-                        // Validate index
                         if (idx >= 0 && idx < currentCourse.modules.length) {
                             setActiveModuleIndex(idx);
-                            setShowQuiz(false); // Reset view to content
+                            setShowQuiz(false);
                             setIsExamMode(false);
                         }
                     }
@@ -208,23 +166,18 @@ export default function CoursePlayerPage() {
             vapi.off("message", onMessage);
             vapi.stop();
         };
-    }, []); // Run once on mount
+    }, []);
 
-    // Scroll chat
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [messages]);
 
-
-    // -- Handlers --
+    // Handlers
     const startCall = async () => {
         if (!tutorContext || !course) return;
         setMessages(prev => [...prev, { role: "system", content: "AI Tutor connecting..." }]);
 
-        // Inject current context override + HISTORY
         const activeMod = course.modules[activeModuleIndex];
-
-        // Summarize last 5 interactions for context
         const recentHistory = messages.slice(-10).map(m => `${m.role}: ${m.content}`).join("\n");
 
         const contextOverride = `
@@ -245,7 +198,12 @@ export default function CoursePlayerPage() {
                 model: {
                     provider: "openai",
                     model: "gpt-3.5-turbo",
-                    systemPrompt: tutorContext.system_prompt + contextOverride,
+                    messages: [
+                        {
+                            role: "system",
+                            content: tutorContext.system_prompt + contextOverride
+                        }
+                    ],
                     tools: tutorContext.tools
                 },
                 voice: {
@@ -253,7 +211,7 @@ export default function CoursePlayerPage() {
                     voiceId: "burt",
                 },
             });
-            setShowTutorPanel(true); // Open panel if closed
+            setShowTutorPanel(true);
         } catch (e) {
             console.error("Vapi Error:", e);
         }
@@ -268,18 +226,45 @@ export default function CoursePlayerPage() {
         if (!inputText.trim()) return;
         setMessages(prev => [...prev, { role: "user", content: inputText }]);
         setInputText("");
-        // vapi.send(...) logic if supported
     };
 
+    const handleQuizSubmit = () => {
+        if (!course) return;
+        const activeModule = course.modules[activeModuleIndex];
+        const questions = activeModule.quizzes[0]?.questions || [];
 
+        if (questions.length === 0) return;
 
-    // Exam Logic
+        let score = 0;
+        questions.forEach((q: any, idx: number) => {
+            if (Number(quizAnswers[idx]) === Number(q.correct_option_index)) {
+                score++;
+            }
+        });
+        setQuizResult(score);
+
+        if (score >= questions.length / 2) {
+            setCompletedModules(prev => {
+                const newProgress = prev.includes(activeModuleIndex) ? prev : [...prev, activeModuleIndex];
+                const token = localStorage.getItem("token");
+                if (token) {
+                    axios.post(`${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8090"}/courses/${id}/progress`, {
+                        active_module_index: activeModuleIndex,
+                        completed_module_index: activeModuleIndex
+                    }, {
+                        headers: { Authorization: `Bearer ${token}` }
+                    }).catch(e => console.error("Save complete failed", e));
+                }
+                return newProgress;
+            });
+        }
+    };
+
     const startExam = () => {
         setIsExamMode(true);
         setShowQuiz(false);
         setExamScore(null);
         setExamAnswers({});
-        // Close tutor to focus
         setShowTutorPanel(false);
     };
 
@@ -306,40 +291,48 @@ export default function CoursePlayerPage() {
         }
     };
 
-
-    if (!course) return <div className="flex items-center justify-center h-screen">Loading Course...</div>;
+    if (!course) return (
+        <div className="flex items-center justify-center h-screen bg-background">
+            <div className="animate-spin rounded-full h-12 w-12 border-4 border-primary border-t-transparent"></div>
+        </div>
+    );
 
     const activeModule = course.modules[activeModuleIndex];
 
     return (
-        <div className="flex h-screen bg-white overflow-hidden font-sans">
+        <div className="flex h-screen bg-background overflow-hidden">
+            {/* Theme Toggle */}
+            <div className="fixed top-4 right-4 z-50">
+                <ThemeToggle />
+            </div>
 
             {/* 1. Left Sidebar (Navigation) */}
-            <div className="w-64 border-r bg-gray-50 flex flex-col shrink-0">
-                <div className="p-4 border-b">
-                    <button onClick={() => router.push("/dashboard")} className="flex items-center text-xs text-gray-500 hover:text-gray-900 mb-3">
-                        <ArrowLeft className="mr-1 h-3 w-3" /> Dashboard
+            <div className="w-72 border-r border-border bg-card flex flex-col shrink-0 transition-colors duration-300">
+                <div className="p-6 border-b border-border">
+                    <button onClick={() => router.push("/dashboard")} className="flex items-center text-sm text-muted-foreground hover:text-foreground mb-4 transition-colors">
+                        <ArrowLeft className="mr-2 h-4 w-4" /> Dashboard
                     </button>
-                    <h2 className="font-bold text-gray-800 text-sm line-clamp-2">{course.title}</h2>
+                    <h2 className="font-bold text-foreground text-lg line-clamp-2">{course.title}</h2>
 
                     {/* Progress Bar */}
-                    <div className="mt-3">
-                        <div className="flex justify-between text-[10px] text-gray-500 mb-1">
-                            <span>Progress</span>
+                    <div className="mt-6">
+                        <div className="flex justify-between text-xs text-muted-foreground mb-2">
+                            <span>Course Progress</span>
                             <span>{Math.round((completedModules.length / course.modules.length) * 100)}%</span>
                         </div>
-                        <div className="h-1.5 w-full bg-gray-200 rounded-full overflow-hidden">
+                        <div className="h-2 w-full bg-accent rounded-full overflow-hidden">
                             <div
-                                className="h-full bg-green-500 rounded-full transition-all duration-500"
+                                className="h-full bg-gradient-to-r from-primary to-gold rounded-full transition-all duration-500 shadow-[0_0_10px_rgba(249,115,22,0.5)]"
                                 style={{ width: `${(completedModules.length / course.modules.length) * 100}%` }}
                             ></div>
                         </div>
                     </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-3 space-y-1">
+                <div className="flex-1 overflow-y-auto p-4 space-y-2">
                     {course.modules.map((mod: any, idx: number) => {
                         const isCompleted = completedModules.includes(idx);
+                        const isActive = idx === activeModuleIndex && !isExamMode;
                         return (
                             <button
                                 key={mod.id}
@@ -351,15 +344,18 @@ export default function CoursePlayerPage() {
                                     setIsExamMode(false);
                                     setShowCertificate(false);
                                 }}
-                                className={`w-full text-left p-2 rounded-md text-xs flex items-center transition ${idx === activeModuleIndex && !isExamMode
-                                    ? "bg-blue-100 text-blue-700 font-medium"
-                                    : "hover:bg-gray-100 text-gray-700"
+                                className={`w-full text-left p-3 rounded-xl text-sm flex items-center transition-all duration-200 ${isActive
+                                        ? "bg-primary/10 text-primary font-medium border border-primary/20"
+                                        : "hover:bg-accent text-muted-foreground hover:text-foreground"
                                     }`}
                             >
-                                <div className={`mr-2 h-5 w-5 rounded-full flex items-center justify-center text-[10px] border shrink-0 ${isCompleted ? "bg-green-500 border-green-500 text-white" :
-                                    idx === activeModuleIndex && !isExamMode ? "border-blue-500 bg-white" : "border-gray-300"
+                                <div className={`mr-3 h-6 w-6 rounded-full flex items-center justify-center text-[10px] border shrink-0 transition-colors ${isCompleted
+                                        ? "bg-green-500 border-green-500 text-white shadow-sm"
+                                        : isActive
+                                            ? "border-primary text-primary"
+                                            : "border-muted-foreground/30 text-muted-foreground"
                                     }`}>
-                                    {isCompleted ? <CheckCircle className="h-3 w-3" /> : (idx + 1)}
+                                    {isCompleted ? <CheckCircle className="h-3.5 w-3.5" /> : (idx + 1)}
                                 </div>
                                 <span className="truncate flex-1">{mod.title}</span>
                             </button>
@@ -367,61 +363,66 @@ export default function CoursePlayerPage() {
                     })}
                 </div>
                 {/* Final Exam Button */}
-                <div className="p-4 border-t bg-gray-50">
+                <div className="p-6 border-t border-border bg-card/50">
                     <button
                         onClick={startExam}
-                        className={`w-full py-2 text-xs font-bold rounded shadow-sm border transition ${isExamMode ? "bg-blue-600 text-white border-blue-600" : "bg-white text-gray-700 border-gray-300 hover:bg-gray-50"}`}
+                        className={`w-full py-3 text-sm font-bold rounded-xl shadow-lg transition-all duration-300 flex items-center justify-center gap-2 ${isExamMode
+                                ? "bg-gradient-to-r from-primary to-gold text-white shadow-primary/25"
+                                : "bg-card border-2 border-primary/20 text-primary hover:border-primary/50 hover:bg-primary/5"
+                            }`}
                     >
-                        📝 Take Final Exam
+                        <Award className="h-4 w-4" />
+                        Take Final Exam
                     </button>
                 </div>
             </div>
 
             {/* 2. Main Content (Reader) */}
-            <div className="flex-1 overflow-y-auto p-8 relative scroll-smooth bg-gray-50/30">
-                <div className="max-w-3xl mx-auto pb-20">
+            <div className="flex-1 overflow-y-auto p-8 relative scroll-smooth bg-background/50">
+                <div className="max-w-4xl mx-auto pb-20">
 
                     {/* Certificate View */}
                     {showCertificate ? (
-                        <div className="text-center animate-fade-in">
-                            <div className="bg-white p-10 rounded-2xl shadow-xl border-4 border-double border-yellow-400 max-w-2xl mx-auto relative overflow-hidden">
+                        <div className="text-center animate-in fade-in zoom-in duration-500">
+                            <div className="bg-card p-12 rounded-3xl shadow-2xl border-4 border-double border-gold/50 max-w-3xl mx-auto relative overflow-hidden backdrop-blur-sm">
                                 {/* Decor */}
-                                <div className="absolute top-0 right-0 p-4 opacity-10">
-                                    <Award className="h-40 w-40 text-yellow-500" />
+                                <div className="absolute top-0 right-0 p-8 opacity-5">
+                                    <Award className="h-64 w-64 text-gold" />
                                 </div>
+                                <div className="absolute -left-12 -bottom-12 w-64 h-64 bg-primary/10 rounded-full blur-3xl"></div>
 
                                 <div className="relative z-10">
-                                    <h1 className="text-4xl font-serif text-gray-900 mb-2">Certificate of Completion</h1>
-                                    <p className="text-gray-500 uppercase tracking-widest text-xs mb-8">This certifies that</p>
+                                    <h1 className="text-5xl font-serif text-foreground mb-4">Certificate of Completion</h1>
+                                    <p className="text-muted-foreground uppercase tracking-[0.2em] text-sm mb-12">This certifies that</p>
 
-                                    <div className="text-3xl font-bold text-blue-900 border-b-2 border-gray-200 pb-2 mb-6 inline-block min-w-[300px]">
+                                    <div className="text-4xl font-bold bg-gradient-to-r from-primary to-gold bg-clip-text text-transparent border-b-2 border-border pb-4 mb-8 inline-block min-w-[320px]">
                                         Student Name
                                     </div>
 
-                                    <p className="text-gray-600 mb-2">Has successfully mastered the course</p>
-                                    <h2 className="text-2xl font-bold text-gray-800 mb-8">{course.title}</h2>
+                                    <p className="text-foreground mb-3 text-lg">Has successfully mastered the course</p>
+                                    <h2 className="text-3xl font-bold text-foreground mb-12">{course.title}</h2>
 
-                                    <div className="flex justify-center items-center space-x-12 text-left">
+                                    <div className="grid grid-cols-3 gap-8 text-left max-w-xl mx-auto">
                                         <div>
-                                            <p className="text-xs text-gray-400 uppercase">Date</p>
-                                            <p className="font-medium text-gray-700">{new Date().toLocaleDateString()}</p>
+                                            <p className="text-xs text-muted-foreground uppercase mb-1">Date</p>
+                                            <p className="font-medium text-foreground">{new Date().toLocaleDateString()}</p>
                                         </div>
                                         <div>
-                                            <p className="text-xs text-gray-400 uppercase">Score</p>
-                                            <p className="font-bold text-green-600">{Math.round(examScore || 0)}%</p>
+                                            <p className="text-xs text-muted-foreground uppercase mb-1">Score</p>
+                                            <p className="font-bold text-green-500 text-xl">{Math.round(examScore || 0)}%</p>
                                         </div>
                                         <div className="mt-2">
                                             {/* Signature Mock */}
-                                            <div className="font-dancing-script text-xl text-gray-600 italic">AI Tutor</div>
-                                            <div className="h-px w-20 bg-gray-300"></div>
+                                            <div className="font-serif text-2xl text-muted-foreground italic">AI Tutor</div>
+                                            <div className="h-px w-24 bg-border mt-1"></div>
                                         </div>
                                     </div>
 
-                                    <div className="mt-10 hide-print">
-                                        <button onClick={() => window.print()} className="px-6 py-2 bg-blue-600 text-white rounded-full font-bold shadow hover:bg-blue-700">
-                                            🖨️ Print Certificate
+                                    <div className="mt-12 flex justify-center gap-4">
+                                        <button onClick={() => window.print()} className="px-8 py-3 bg-gradient-to-r from-primary to-primary-dark text-white rounded-full font-bold shadow-lg shadow-primary/25 hover:scale-105 transition-transform flex items-center gap-2">
+                                            <span>🖨️</span> Print Certificate
                                         </button>
-                                        <button onClick={() => setShowCertificate(false)} className="ml-4 text-sm text-gray-500 hover:underline">
+                                        <button onClick={() => setShowCertificate(false)} className="px-8 py-3 bg-accent text-foreground rounded-full font-bold hover:bg-accent/80 transition-colors">
                                             Back to Course
                                         </button>
                                     </div>
@@ -430,43 +431,47 @@ export default function CoursePlayerPage() {
                         </div>
                     ) : isExamMode ? (
                         /* Final Exam View */
-                        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-8">
-                            <div className="border-b pb-6 mb-8 text-center">
-                                <h1 className="text-2xl font-bold text-gray-900">Final Examination</h1>
-                                <p className="text-gray-500 mt-2">Answer all questions to receive your certification.</p>
+                        <div className="bg-card rounded-2xl shadow-xl border border-border p-10">
+                            <div className="border-b border-border pb-8 mb-10 text-center">
+                                <h1 className="text-3xl font-bold text-foreground mb-3">Final Examination</h1>
+                                <p className="text-muted-foreground">Answer all questions to receive your certification.</p>
                             </div>
 
                             {examScore !== null && examScore < 70 && (
-                                <div className="mb-8 p-4 bg-red-50 text-red-700 rounded-lg text-center">
-                                    <p className="font-bold">Score: {Math.round(examScore)}% - Failed</p>
-                                    <p className="text-sm">You need 70% to pass. Please review the material and try again.</p>
-                                    <button onClick={() => { setExamScore(null); setExamAnswers({}); }} className="mt-2 text-red-800 underline text-sm">Retry Exam</button>
+                                <div className="mb-10 p-6 bg-red-500/10 border border-red-500/20 text-red-600 dark:text-red-400 rounded-xl text-center">
+                                    <p className="font-bold text-lg mb-1">Score: {Math.round(examScore)}% - Failed</p>
+                                    <p className="text-sm opacity-90">You need 70% to pass. Please review the material and try again.</p>
+                                    <button onClick={() => { setExamScore(null); setExamAnswers({}); }} className="mt-4 px-6 py-2 bg-red-600 text-white rounded-lg text-sm font-semibold hover:bg-red-700 transition-colors">Retry Exam</button>
                                 </div>
                             )}
 
-                            <div className="space-y-10">
+                            <div className="space-y-12">
                                 {course.modules.flatMap((mod: any, modIdx: number) =>
                                     mod.quizzes[0]?.questions.map((q: any, qIdx: number) => ({ ...q, modIdx, qIdx, modTitle: mod.title }))
                                 ).map((q: any, idx: number) => (
-                                    <div key={idx} className="space-y-3">
-                                        <div className="flex items-start">
-                                            <span className="text-gray-400 text-sm font-mono mr-2 pt-0.5">{idx + 1}.</span>
-                                            <div>
-                                                <span className="text-xs font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded">{q.modTitle}</span>
-                                                <p className="font-medium text-gray-900 mt-1">{q.question_text}</p>
+                                    <div key={idx} className="space-y-4">
+                                        <div className="flex items-start gap-4">
+                                            <span className="flex-shrink-0 flex items-center justify-center w-8 h-8 rounded-full bg-accent text-muted-foreground text-sm font-mono font-bold">{idx + 1}</span>
+                                            <div className="flex-1">
+                                                <span className="inline-block text-[10px] font-bold text-primary bg-primary/10 px-2 py-1 rounded-md mb-2 uppercase tracking-wide">{q.modTitle}</span>
+                                                <p className="font-semibold text-foreground text-lg">{q.question_text}</p>
                                             </div>
                                         </div>
-                                        <div className="space-y-2 pl-8">
+                                        <div className="space-y-3 pl-12">
                                             {q.options.map((opt: string, optIdx: number) => (
-                                                <label key={optIdx} className="flex items-center space-x-3 cursor-pointer group">
-                                                    <input
-                                                        type="radio"
-                                                        name={`exam-${q.modIdx}-${q.qIdx}`}
-                                                        className="h-4 w-4 text-blue-600"
-                                                        onChange={() => setExamAnswers(prev => ({ ...prev, [`${q.modIdx}-${q.qIdx}`]: optIdx }))}
-                                                        checked={examAnswers[`${q.modIdx}-${q.qIdx}`] === optIdx}
-                                                    />
-                                                    <span className="text-gray-700 text-sm group-hover:text-gray-900">{opt}</span>
+                                                <label key={optIdx} className="flex items-center space-x-4 cursor-pointer group p-3 rounded-lg hover:bg-accent transition-colors">
+                                                    <div className="relative flex items-center justify-center">
+                                                        <input
+                                                            type="radio"
+                                                            name={`exam-${q.modIdx}-${q.qIdx}`}
+                                                            className="peer sr-only"
+                                                            onChange={() => setExamAnswers(prev => ({ ...prev, [`${q.modIdx}-${q.qIdx}`]: optIdx }))}
+                                                            checked={examAnswers[`${q.modIdx}-${q.qIdx}`] === optIdx}
+                                                        />
+                                                        <div className="h-5 w-5 rounded-full border-2 border-muted-foreground peer-checked:border-primary peer-checked:bg-primary transition-all"></div>
+                                                        <div className="absolute h-2 w-2 rounded-full bg-white scale-0 peer-checked:scale-100 transition-transform"></div>
+                                                    </div>
+                                                    <span className="text-muted-foreground group-hover:text-foreground transition-colors">{opt}</span>
                                                 </label>
                                             ))}
                                         </div>
@@ -474,11 +479,10 @@ export default function CoursePlayerPage() {
                                 ))}
                             </div>
 
-                            <hr className="my-8" />
-                            <div className="flex justify-end">
+                            <div className="mt-12 flex justify-end border-t border-border pt-8">
                                 <button
                                     onClick={submitExam}
-                                    className="px-8 py-3 bg-green-600 text-white rounded-lg font-bold shadow-lg hover:bg-green-700 hover:scale-105 transition transform"
+                                    className="px-10 py-4 bg-gradient-to-r from-green-600 to-green-700 text-white rounded-xl font-bold shadow-lg shadow-green-600/20 hover:scale-105 hover:shadow-green-600/30 transition-all"
                                 >
                                     Submit Final Exam
                                 </button>
@@ -487,65 +491,76 @@ export default function CoursePlayerPage() {
                     ) : (
                         /* Normal Course View (Existing) */
                         <>
-                            <div className="flex justify-between items-start mb-6">
-                                <h1 className="text-3xl font-bold text-gray-900">{activeModule?.title}</h1>
+                            <div className="flex justify-between items-start mb-8">
+                                <div className="space-y-1">
+                                    <h1 className="text-4xl font-bold bg-gradient-to-r from-foreground to-muted-foreground bg-clip-text text-transparent">{activeModule?.title}</h1>
+                                    <p className="text-muted-foreground">Module {activeModuleIndex + 1} of {course.modules.length}</p>
+                                </div>
                                 {!showTutorPanel && (
                                     <button
                                         onClick={() => setShowTutorPanel(true)}
-                                        className="flex items-center px-3 py-1.5 bg-blue-50 text-blue-600 rounded-full text-xs font-semibold hover:bg-blue-100 transition"
+                                        className="flex items-center gap-2 px-5 py-2.5 bg-primary/10 text-primary rounded-full text-sm font-bold hover:bg-primary/20 transition-all shadow-sm hover:shadow-primary/10"
                                     >
-                                        <MessageSquare className="h-3 w-3 mr-1" /> Open Tutor
+                                        <MessageSquare className="h-4 w-4" />
+                                        <span>Open Tutor</span>
                                     </button>
                                 )}
                             </div>
 
                             {!showQuiz ? (
                                 <>
-                                    <div className="prose max-w-none text-gray-700 leading-relaxed whitespace-pre-wrap">
+                                    <div className="prose dark:prose-invert max-w-none text-foreground leading-relaxed whitespace-pre-wrap text-lg">
                                         {activeModule?.content_text}
                                     </div>
 
-                                    <hr className="my-10 border-gray-100" />
+                                    <div className="my-12 h-px bg-gradient-to-r from-transparent via-border to-transparent" />
 
-                                    <div className="flex justify-between items-center bg-gray-50 p-6 rounded-xl border border-gray-100">
+                                    <div className="flex justify-between items-center bg-card p-8 rounded-2xl border border-border shadow-sm">
                                         <div>
-                                            <h3 className="font-bold text-gray-900">Concept Check</h3>
-                                            <p className="text-sm text-gray-500">Verify your understanding.</p>
+                                            <h3 className="text-xl font-bold text-foreground mb-1">Ready to test your knowledge?</h3>
+                                            <p className="text-muted-foreground">Take a quick quiz to reinforce what you've learned.</p>
                                         </div>
                                         <button
                                             onClick={() => setShowQuiz(true)}
-                                            className="px-5 py-2.5 bg-white border border-gray-200 text-gray-900 rounded-lg hover:bg-gray-50 font-medium shadow-sm flex items-center text-sm"
+                                            className="px-6 py-3 bg-foreground text-background rounded-xl font-bold hover:opacity-90 transition-opacity flex items-center gap-2 shadow-lg"
                                         >
-                                            <HelpCircle className="mr-2 h-4 w-4 text-blue-600" /> Take Quiz
+                                            <HelpCircle className="h-5 w-5" /> Take Quiz
                                         </button>
                                     </div>
                                 </>
                             ) : (
-                                <div className="bg-white rounded-xl border p-8 shadow-sm">
-                                    <div className="flex justify-between items-center mb-6">
-                                        <h2 className="text-xl font-bold">Quiz: {activeModule?.title}</h2>
-                                        <button onClick={() => setShowQuiz(false)} className="text-sm text-gray-500 hover:text-gray-900">
+                                <div className="bg-card rounded-2xl border border-border p-8 shadow-xl">
+                                    <div className="flex justify-between items-center mb-8 border-b border-border pb-6">
+                                        <div className="flex items-center gap-3">
+                                            <div className="p-2 bg-primary/10 rounded-lg">
+                                                <HelpCircle className="h-6 w-6 text-primary" />
+                                            </div>
+                                            <h2 className="text-2xl font-bold text-foreground">Quiz: {activeModule?.title}</h2>
+                                        </div>
+                                        <button onClick={() => setShowQuiz(false)} className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors px-4 py-2 hover:bg-accent rounded-lg">
                                             Cancel
                                         </button>
                                     </div>
 
                                     {quizResult !== null ? (
-                                        <div className="text-center py-8">
-                                            <div className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-green-100 mb-4">
-                                                <CheckCircle className="h-8 w-8 text-green-600" />
+                                        <div className="text-center py-12">
+                                            <div className="inline-flex h-24 w-24 items-center justify-center rounded-full bg-green-500/10 mb-6">
+                                                <CheckCircle className="h-12 w-12 text-green-500" />
                                             </div>
-                                            <h3 className="text-2xl font-bold text-gray-900">Scored {quizResult} / {activeModule?.quizzes[0]?.questions.length}</h3>
-                                            <div className="mt-6 flex justify-center space-x-3">
+                                            <h3 className="text-3xl font-bold text-foreground mb-2">Quiz Completed!</h3>
+                                            <p className="text-xl text-muted-foreground mb-8">You scored <span className="text-foreground font-bold">{quizResult}</span> out of <span className="text-foreground font-bold">{activeModule?.quizzes[0]?.questions.length}</span></p>
+
+                                            <div className="flex justify-center gap-4">
                                                 <button
                                                     onClick={() => { setShowQuiz(false); setQuizResult(null); setQuizAnswers({}); }}
-                                                    className="px-4 py-2 border rounded-md hover:bg-gray-50 text-sm"
+                                                    className="px-6 py-3 border border-border rounded-xl hover:bg-accent text-foreground font-medium transition-colors"
                                                 >
-                                                    Review
+                                                    Review Answers
                                                 </button>
                                                 {course.modules && activeModuleIndex < course.modules.length - 1 && (
                                                     <button
                                                         onClick={() => { setActiveModuleIndex(i => i + 1); setShowQuiz(false); setQuizResult(null); setQuizAnswers({}); }}
-                                                        className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 text-sm"
+                                                        className="px-6 py-3 bg-primary text-white rounded-xl font-bold hover:bg-primary-dark shadow-lg shadow-primary/25 transition-all"
                                                     >
                                                         Next Module
                                                     </button>
@@ -553,33 +568,42 @@ export default function CoursePlayerPage() {
                                             </div>
                                         </div>
                                     ) : (
-                                        <div className="space-y-8">
+                                        <div className="space-y-10">
                                             {activeModule?.quizzes[0]?.questions.map((q: any, qIdx: number) => (
-                                                <div key={qIdx} className="space-y-3">
-                                                    <p className="font-medium text-gray-900">{qIdx + 1}. {q.question_text}</p>
-                                                    <div className="space-y-2 pl-4">
+                                                <div key={qIdx} className="space-y-4">
+                                                    <p className="font-semibold text-lg text-foreground flex gap-3">
+                                                        <span className="text-muted-foreground font-mono">{qIdx + 1}.</span>
+                                                        {q.question_text}
+                                                    </p>
+                                                    <div className="space-y-3 pl-8">
                                                         {q.options.map((opt: string, optIdx: number) => (
-                                                            <label key={optIdx} className="flex items-center space-x-3 cursor-pointer group">
-                                                                <input
-                                                                    type="radio"
-                                                                    name={`q-${qIdx}`}
-                                                                    className="h-4 w-4 text-blue-600"
-                                                                    onChange={() => setQuizAnswers(prev => ({ ...prev, [qIdx]: optIdx }))}
-                                                                    checked={quizAnswers[qIdx] === optIdx}
-                                                                />
-                                                                <span className="text-gray-700 text-sm group-hover:text-gray-900">{opt}</span>
+                                                            <label key={optIdx} className="flex items-center space-x-4 cursor-pointer group p-3 rounded-lg hover:bg-accent transition-colors border border-transparent hover:border-border">
+                                                                <div className="relative flex items-center justify-center">
+                                                                    <input
+                                                                        type="radio"
+                                                                        name={`q-${qIdx}`}
+                                                                        className="peer sr-only"
+                                                                        onChange={() => setQuizAnswers(prev => ({ ...prev, [qIdx]: optIdx }))}
+                                                                        checked={quizAnswers[qIdx] === optIdx}
+                                                                    />
+                                                                    <div className="h-5 w-5 rounded-full border-2 border-muted-foreground peer-checked:border-primary peer-checked:bg-primary transition-all"></div>
+                                                                    <div className="absolute h-2 w-2 rounded-full bg-white scale-0 peer-checked:scale-100 transition-transform"></div>
+                                                                </div>
+                                                                <span className="text-muted-foreground group-hover:text-foreground transition-colors">{opt}</span>
                                                             </label>
                                                         ))}
                                                     </div>
                                                 </div>
                                             ))}
-                                            <button
-                                                onClick={handleQuizSubmit}
-                                                disabled={Object.keys(quizAnswers).length < (activeModule?.quizzes[0]?.questions.length || 0)}
-                                                className="w-full py-3 bg-blue-600 text-white rounded-lg font-bold hover:bg-blue-700 disabled:opacity-50 text-sm"
-                                            >
-                                                Submit
-                                            </button>
+                                            <div className="pt-6 border-t border-border">
+                                                <button
+                                                    onClick={handleQuizSubmit}
+                                                    disabled={Object.keys(quizAnswers).length < (activeModule?.quizzes[0]?.questions.length || 0)}
+                                                    className="w-full py-4 bg-gradient-to-r from-primary to-primary-dark text-white rounded-xl font-bold shadow-lg shadow-primary/25 hover:shadow-primary/40 disabled:opacity-50 disabled:shadow-none hover:scale-[1.01] transition-all"
+                                                >
+                                                    Submit Quiz
+                                                </button>
+                                            </div>
                                         </div>
                                     )}
                                 </div>
@@ -591,55 +615,55 @@ export default function CoursePlayerPage() {
 
             {/* 3. Right Sidebar (AI Tutor) */}
             {showTutorPanel && (
-                <div className="w-96 border-l bg-white flex flex-col shadow-xl shrink-0 z-20">
+                <div className="w-[400px] border-l border-border bg-card flex flex-col shadow-2xl shrink-0 z-20">
                     {/* Header */}
-                    <div className="p-4 border-b flex justify-between items-center bg-gray-50">
-                        <div className="flex items-center space-x-2">
-                            <div className="p-1.5 bg-blue-100 rounded-lg">
-                                <Mic className="h-4 w-4 text-blue-600" />
+                    <div className="p-5 border-b border-border flex justify-between items-center bg-card">
+                        <div className="flex items-center space-x-3">
+                            <div className={`p-2 rounded-lg ${isConnected ? "bg-green-500/10" : "bg-primary/10"}`}>
+                                {isConnected ? <Volume2 className="h-5 w-5 text-green-500 animate-pulse" /> : <Sparkles className="h-5 w-5 text-primary" />}
                             </div>
                             <div>
-                                <h3 className="font-bold text-gray-900 text-sm">AI Tutor</h3>
-                                <div className="flex items-center">
-                                    <div className={`h-1.5 w-1.5 rounded-full mr-1.5 ${isConnected ? "bg-green-500 animate-pulse" : "bg-gray-400"}`}></div>
-                                    <span className="text-[10px] text-gray-500 font-medium">
-                                        {isConnected ? "Live Session" : "Offline"}
+                                <h3 className="font-bold text-foreground text-sm">AI Personal Tutor</h3>
+                                <div className="flex items-center mt-0.5">
+                                    <div className={`h-1.5 w-1.5 rounded-full mr-2 ${isConnected ? "bg-green-500 shadow-[0_0_8px_#22c55e]" : "bg-muted-foreground"}`}></div>
+                                    <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wide">
+                                        {isConnected ? "Live Session" : "Ready to help"}
                                     </span>
                                 </div>
                             </div>
                         </div>
-                        <button onClick={() => setShowTutorPanel(false)} className="text-gray-400 hover:text-gray-600">
+                        <button onClick={() => setShowTutorPanel(false)} className="p-2 text-muted-foreground hover:text-foreground hover:bg-accent rounded-lg transition-colors">
                             <X className="h-4 w-4" />
                         </button>
                     </div>
 
                     {/* Chat Area */}
-                    <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50/50">
+                    <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-background">
                         {messages.length === 0 ? (
-                            <div className="flex flex-col items-center justify-center h-full text-center p-4">
-                                <div className="h-16 w-16 bg-blue-50 rounded-full flex items-center justify-center mb-3">
-                                    <span className="text-2xl">🎓</span>
+                            <div className="flex flex-col items-center justify-center h-full text-center p-6">
+                                <div className="h-24 w-24 bg-gradient-to-br from-primary/20 to-gold/20 rounded-full flex items-center justify-center mb-6 animate-pulse">
+                                    <Sparkles className="h-10 w-10 text-primary" />
                                 </div>
-                                <h4 className="font-semibold text-gray-900 text-sm">Learning Companion</h4>
-                                <p className="text-xs text-gray-500 mt-1 max-w-[200px]">
-                                    I can explain concepts, quiz you, or help you debug code.
+                                <h4 className="font-bold text-foreground text-lg mb-2">Your AI Learning Companion</h4>
+                                <p className="text-sm text-muted-foreground mb-8 max-w-[240px] leading-relaxed">
+                                    I can explain complex topics, answer your questions, and even quiz you on the material.
                                 </p>
                                 <button
                                     onClick={startCall}
-                                    className="mt-6 px-6 py-2 bg-blue-600 text-white text-xs font-bold rounded-full shadow-lg hover:bg-blue-700 hover:scale-105 transition"
+                                    className="px-8 py-3 bg-gradient-to-r from-primary to-primary-dark text-white text-sm font-bold rounded-full shadow-lg shadow-primary/30 hover:shadow-primary/50 hover:scale-105 transition-all flex items-center gap-2"
                                 >
-                                    Start Voice Session
+                                    <Mic className="h-4 w-4" /> Start Conversation
                                 </button>
                             </div>
                         ) : (
                             <>
                                 {messages.map((msg, idx) => (
                                     <div key={idx} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
-                                        <div className={`max-w-[90%] rounded-xl p-3 text-xs shadow-sm ${msg.role === "user"
-                                            ? "bg-blue-600 text-white rounded-br-none"
+                                        <div className={`max-w-[85%] rounded-2xl p-4 text-sm shadow-sm ${msg.role === "user"
+                                            ? "bg-primary text-white rounded-br-none"
                                             : msg.role === "system"
-                                                ? "bg-gray-200 text-gray-600 text-center w-full shadow-none"
-                                                : "bg-white border text-gray-800 rounded-bl-none"
+                                                ? "bg-accent/50 text-muted-foreground text-xs text-center w-full shadow-none"
+                                                : "bg-card border border-border text-foreground rounded-bl-none"
                                             }`}>
                                             {msg.content}
                                         </div>
@@ -651,36 +675,36 @@ export default function CoursePlayerPage() {
                     </div>
 
                     {/* Controls Footer */}
-                    <div className="p-3 border-t bg-white space-y-3">
-                        {/* Voice Toggle (Floating-ish inside panel) */}
+                    <div className="p-4 border-t border-border bg-card space-y-4">
+                        {/* Voice Toggle */}
                         <div className="flex justify-center">
                             {isConnected ? (
                                 <button
                                     onClick={stopCall}
-                                    className="flex items-center space-x-2 px-4 py-2 bg-red-50 text-red-600 rounded-full text-xs font-bold border border-red-100 hover:bg-red-100 transition w-full justify-center"
+                                    className="flex items-center space-x-2 px-6 py-2.5 bg-red-500/10 text-red-600 dark:text-red-400 rounded-full text-xs font-bold border border-red-500/20 hover:bg-red-500/20 transition-all w-full justify-center"
                                 >
-                                    <MicOff className="h-3 w-3" />
-                                    <span>End Session</span>
+                                    <StopCircle className="h-4 w-4" />
+                                    <span>End Voice Session</span>
                                 </button>
                             ) : (
                                 messages.length > 0 && (
                                     <button
                                         onClick={startCall}
-                                        className="flex items-center space-x-2 px-4 py-2 bg-blue-50 text-blue-600 rounded-full text-xs font-bold border border-blue-100 hover:bg-blue-100 transition w-full justify-center"
+                                        className="flex items-center space-x-2 px-6 py-2.5 bg-primary/10 text-primary rounded-full text-xs font-bold border border-primary/20 hover:bg-primary/20 transition-all w-full justify-center"
                                     >
-                                        <Mic className="h-3 w-3" />
-                                        <span>Resume Voice</span>
+                                        <Mic className="h-4 w-4" />
+                                        <span>Resume Voice Session</span>
                                     </button>
                                 )
                             )}
                         </div>
 
                         {/* Text Input */}
-                        <div className="flex items-center bg-gray-100 rounded-full px-3 py-1.5">
+                        <div className="flex items-center bg-accent rounded-xl px-4 py-2 border border-transparent focus-within:border-primary/50 transition-all">
                             <input
                                 type="text"
                                 placeholder="Type a message..."
-                                className="flex-1 bg-transparent text-xs focus:outline-none"
+                                className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
                                 value={inputText}
                                 onChange={(e) => setInputText(e.target.value)}
                                 onKeyDown={(e) => e.key === "Enter" && handleSendMessage()}
@@ -688,9 +712,9 @@ export default function CoursePlayerPage() {
                             <button
                                 onClick={handleSendMessage}
                                 disabled={!inputText.trim()}
-                                className="ml-2 p-1.5 bg-white rounded-full text-blue-600 shadow-sm hover:text-blue-700 disabled:opacity-50"
+                                className="ml-2 p-2 bg-background rounded-lg text-primary shadow-sm hover:text-primary-dark disabled:opacity-50 disabled:shadow-none transition-all"
                             >
-                                <Send className="h-3 w-3" />
+                                <Send className="h-4 w-4" />
                             </button>
                         </div>
                     </div>
